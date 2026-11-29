@@ -7,6 +7,15 @@
 // is never re-processed during submission. Errors are captured per skill into
 // agent_runs and the request status becomes 'failed', which admins can retry.
 
+import {
+  emailBodyFromDraft,
+  isAutoSendEnabled,
+  replyEmailAddress,
+  replySubject,
+  sendClientReply,
+  withinReplyWindow,
+} from './clientEmail.js'
+
 export function createWorkflow({ pool, generatePack }) {
   async function runAgentRun(client, requestId, skillName, work) {
     const started = await client.query(
@@ -93,7 +102,15 @@ export function createWorkflow({ pool, generatePack }) {
             [requestId, artifact.type, artifact.title, artifact.content, artifact.format],
           )
         }
-        return { artifactCount: generated.artifacts.length, analysis: generated.analysis }
+        return {
+          artifactCount: generated.artifacts.length,
+          analysis: generated.analysis,
+          clientEmailDraft: generated.artifacts.find((item) => item.type === 'client-email-draft')?.content || null,
+          clientEmail: row.email,
+          publicReference: row.public_reference,
+          contactConsent: row.contact_consent === true,
+          createdAt: row.created_at,
+        }
       })
 
       // Clarification gate: if the intake produced open questions that block
@@ -119,7 +136,51 @@ export function createWorkflow({ pool, generatePack }) {
       )
 
       await client.query('COMMIT')
-      return { ok: true, status: newStatus, artifacts: pack.artifactCount }
+
+      // Client reply: the copy-paste draft is always generated with the pack.
+      // Outbound email is opt-in, attempted at most once, and only inside the
+      // one-hour window using the client's recorded contact consent as the
+      // authorization. A send failure never fails the workflow: the draft
+      // stays available for manual sending and the failure is audited.
+      let clientReply = { sent: false, reason: 'not-configured' }
+      if (pack.clientEmailDraft && pack.contactConsent && pack.clientEmail
+        && isAutoSendEnabled() && withinReplyWindow(pack.createdAt)) {
+        try {
+          const sentBefore = await client.query(
+            "SELECT 1 FROM public.quote_audit_events WHERE quote_request_id = $1 AND action = 'client_reply.sent' LIMIT 1",
+            [requestId],
+          )
+          if (sentBefore.rowCount === 0) {
+            const subject = replySubject(pack.publicReference || requestId)
+            clientReply = await sendClientReply({
+              to: pack.clientEmail,
+              subject,
+              text: emailBodyFromDraft(pack.clientEmailDraft),
+            })
+            await client.query(
+              `INSERT INTO public.quote_audit_events (quote_request_id, actor, action, entity, detail)
+               VALUES ($1, 'system', $2, 'client-email-draft', $3)`,
+              [requestId, clientReply.sent ? 'client_reply.sent' : 'client_reply.skipped',
+                JSON.stringify({ subject, replyTo: replyEmailAddress(), reason: clientReply.reason || null })],
+            )
+          } else {
+            clientReply = { sent: false, reason: 'already-sent' }
+          }
+        } catch (error) {
+          clientReply = { sent: false, reason: String(error?.message || 'send-failed').slice(0, 200) }
+          try {
+            await client.query(
+              `INSERT INTO public.quote_audit_events (quote_request_id, actor, action, entity, detail)
+               VALUES ($1, 'system', 'client_reply.failed', 'client-email-draft', $2)`,
+              [requestId, JSON.stringify({ reason: clientReply.reason })],
+            )
+          } catch {
+            // The workflow itself is already committed; nothing else to do.
+          }
+        }
+      }
+
+      return { ok: true, status: newStatus, artifacts: pack.artifactCount, clientReply }
     } catch (error) {
       try {
         await client.query('ROLLBACK')

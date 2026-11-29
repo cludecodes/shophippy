@@ -11,6 +11,7 @@ const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000
 
 const ARTIFACT_FOLDERS = {
   'original-submission': '00-source',
+  'client-email-draft': '01-analysis',
   'executive-summary': '01-analysis',
   'requirements-brief': '01-analysis',
   requirements: '01-analysis',
@@ -98,7 +99,9 @@ function timingSafePasswordCompare(candidate, expected) {
 }
 
 function artifactFileName(artifact) {
-  const extension = artifact.format === 'json' ? 'json' : artifact.format === 'mermaid' ? 'mmd' : 'md'
+  const extension = artifact.format === 'json' ? 'json'
+    : artifact.format === 'mermaid' ? 'mmd'
+      : artifact.format === 'text' ? 'txt' : 'md'
   return `${artifact.artifact_type}.${extension}`
 }
 

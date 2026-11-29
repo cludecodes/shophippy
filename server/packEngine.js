@@ -355,6 +355,48 @@ export function generatePack(quote) {
     '— ShopHippy team (draft; admin must review and approve before sending)',
   ].join('\n'))
 
+  // Client-facing reply draft (Skill 11). Plain text so it can be pasted
+  // straight into an email. Only client-stated facts and non-binding proposed
+  // scope are included: no internal estimates, prices, or committed dates.
+  // Sending stays draft-only unless auto-send is explicitly configured.
+  const replyEmail = String(process.env.CLIENT_REPLY_EMAIL || 'shophippy.us@gmail.com').trim()
+  add('client-email-draft', 'Client email draft (copy-paste; admin review required before sending)', 'text', [
+    `To: ${quote.email || 'client email not recorded'}`,
+    `Reply-To: ${replyEmail}`,
+    `Subject: Your ShopHippy quote request ${reference}`,
+    '',
+    `Hi ${quote.fullName || 'there'},`,
+    '',
+    `Thank you for contacting ShopHippy about your ${category.toLowerCase()} request${quote.company ? ` at ${quote.company}` : ''}. We have received it under reference ${reference}, and our team is reviewing the details. You can expect a response within one business day.`,
+    '',
+    'Here is a short summary of what we understood from your message:',
+    '',
+    ...(analysis.requirements.length
+      ? analysis.requirements.map((r, i) => `${i + 1}. ${r.description}`)
+      : [`- ${quote.details}`]),
+    '',
+    `- Budget you stated: ${quote.budgetRange || 'not stated'}${quote.currency ? ` (${quote.currency})` : ''}`,
+    `- Timeline you stated: ${analysis.timeline || 'not yet stated'}`,
+    '',
+    'Proposed scope and deliverables (subject to our review and your approval):',
+    '',
+    ...profile.deliverables.map((d) => `- ${d}`),
+    '',
+    ...(analysis.questions.length
+      ? [
+          'To prepare an accurate proposal, could you please confirm:',
+          '',
+          ...analysis.questions.map((q, i) => `${i + 1}. ${q.question}`),
+          '',
+        ]
+      : []),
+    'We will follow up with a detailed quotation after review. No price or delivery date is confirmed in this message — those are agreed only after we confirm the scope with you.',
+    '',
+    'Best regards,',
+    'The ShopHippy team',
+    `Reply to: ${replyEmail}`,
+  ].join('\n'))
+
   // ---------- 02-solution ----------
   add('solution-architecture', 'Solution architecture (proposal)', 'markdown', [
     `# Solution architecture — ${reference}`,

@@ -3,6 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { generatePack } from '../server/packEngine.js'
+import { emailBodyFromDraft, isAutoSendEnabled, withinReplyWindow } from '../server/clientEmail.js'
 
 const baseQuote = {
   id: '11111111-2222-3333-4444-555555555555',
@@ -128,4 +129,43 @@ test('risk review mentions personal-data exposure from collected contact fields'
   const risk = byType(generatePack(baseQuote), 'risk-review').content
   assert.match(risk, /personal contact data/i)
   assert.match(risk, /untrusted data/i)
+})
+
+test('client email draft is plain text with reference, 24h promise and Reply-To', () => {
+  const draft = byType(generatePack(baseQuote), 'client-email-draft')
+  assert.ok(draft, 'missing client-email-draft artifact')
+  assert.equal(draft.format, 'text')
+  assert.match(draft.content, /SH-11112222/)
+  assert.match(draft.content, /within one business day/i)
+  assert.match(draft.content, /Reply-To: shophippy\.us@gmail\.com/)
+  assert.match(draft.content, /Hi Test Client/)
+  assert.match(draft.content, /contact form/, 'deliverables should appear')
+})
+
+test('client email draft leaks no internal estimates or invented prices', () => {
+  const draft = byType(generatePack(baseQuote), 'client-email-draft').content
+  assert.ok(!/estimate-internal|CONFIDENTIAL|Admin pricing required|hours/i.test(draft))
+  assert.ok(!/\$\s?\d{3,}/.test(draft.replace(/Under \$150/g, '')), 'no computed price in client email')
+})
+
+test('client email draft includes clarification questions and respects reply-email override', () => {
+  process.env.CLIENT_REPLY_EMAIL = 'replies@example.com'
+  try {
+    const draft = byType(generatePack(baseQuote), 'client-email-draft').content
+    assert.match(draft, /could you please confirm/i)
+    assert.match(draft, /timeline/i)
+    assert.match(draft, /Reply-To: replies@example\.com/)
+  } finally {
+    delete process.env.CLIENT_REPLY_EMAIL
+  }
+})
+
+test('email body strips suggested headers and auto-send is off by default', () => {
+  const draft = byType(generatePack(baseQuote), 'client-email-draft').content
+  const body = emailBodyFromDraft(draft)
+  assert.ok(body.startsWith('Hi Test Client'))
+  assert.ok(!body.startsWith('To:'))
+  assert.equal(isAutoSendEnabled(), false)
+  assert.equal(withinReplyWindow(new Date(Date.now() - 30 * 60_000).toISOString()), true)
+  assert.equal(withinReplyWindow(new Date(Date.now() - 2 * 3_600_000).toISOString()), false)
 })

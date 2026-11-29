@@ -17,6 +17,7 @@ const STATUS_LABELS = {
 
 const TAB_GROUPS = [
   { key: 'source', label: 'Original request', types: ['original-submission'] },
+  { key: 'client-email', label: 'Client email', types: ['client-email-draft'] },
   { key: 'analysis', label: 'AI analysis', types: ['executive-summary', 'requirements-brief', 'requirements', 'client-questions'] },
   { key: 'solution', label: 'Scope & solution', types: ['solution-architecture', 'ux-plan', 'scope-of-work', 'deliverables'] },
   { key: 'estimate', label: 'Internal estimate', types: ['estimate-internal', 'assumptions-and-exclusions'] },
@@ -526,6 +527,11 @@ function RequestWorkspace({ requestId, onBack }) {
       {status === 'failed' && (
         <div className="admin-banner admin-banner-warn">
           Workflow processing failed. Retry the workflow; completed partial outputs are preserved.
+        </div>
+      )}
+      {data.artifacts.some((artifact) => artifact.artifact_type === 'client-email-draft') && (
+        <div className="admin-banner">
+          A client email draft is ready in the “Client email” tab. Review it, then copy-paste it into a manual email (the draft shows the suggested Reply-To address). Automatic sending stays off until SMTP is configured.
         </div>
       )}
 
