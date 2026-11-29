@@ -441,7 +441,10 @@ function RequestWorkspace({ requestId, onBack }) {
     window.location.href = `/api/admin/requests/${requestId}/export`
   }
 
-  const availableTabs = TAB_GROUPS.filter((group) => group.types.some((type) => latestByType[type]))
+  // The client email tab is a core action, so keep it visible even when a
+  // request predates the draft artifact or its draft is missing.
+  const availableTabs = TAB_GROUPS.filter((group) => group.key === 'client-email'
+    || group.types.some((type) => latestByType[type]))
   const tabs = [...availableTabs.map((group) => ({ key: group.key, label: group.label })), { key: 'activity', label: 'Activity' }]
 
   return (
@@ -607,6 +610,20 @@ function RequestWorkspace({ requestId, onBack }) {
           }
           const present = group.types.map((type) => latestByType[type]).filter(Boolean)
           if (present.length === 0) {
+            if (tab === 'client-email') {
+              return (
+                <div>
+                  <p className="admin-muted">No client email draft has been generated for this request yet.</p>
+                  <button
+                    className="admin-btn"
+                    type="button"
+                    onClick={() => postAction('regenerate', { type: 'client-email-draft' })}
+                  >
+                    Generate draft
+                  </button>
+                </div>
+              )
+            }
             return <p className="admin-muted">No artifacts in this section.</p>
           }
           return present.map((artifact) => (
