@@ -36,3 +36,26 @@ invented prices, dates, or commitments.
    for manual sending.
 
 Do not commit real passwords to the repository.
+
+## Gumroad payments
+
+Gumroad is the only checkout provider. The integration mirrors the SehatSet
+pattern: public product permalinks, attribution params at checkout, and a
+form-encoded Ping webhook that validates `seller_id` before recording anything.
+
+- **Configure** (`.env.local` + Vercel env, no values invented by the app):
+  - `GUMROAD_SELLER_ID` — required; Pings with any other seller id get 401.
+  - `GUMROAD_WEBHOOK_URL` — set this in Gumroad to
+    `https://shophippy-omega.vercel.app/api/webhooks/gumroad`.
+  - `GUMROAD_PRODUCT_<KEY>_URL` and optional `GUMROAD_PRODUCT_<KEY>_LABEL` —
+    one entry per one-time product, e.g. `GUMROAD_PRODUCT_STARTER_URL`.
+  - `GUMROAD_ACCESS_TOKEN` is optional (only needed for Gumroad API setup).
+- **Public site:** a "Pay with Gumroad" widget appears only when at least one
+  product URL is configured.
+- **Admin:** open a quote request → **Payments** tab for attributed checkout
+  links and its payment history; top-level **Payments** page shows the full
+  ledger. Ping events upsert idempotently by sale id; refunds/chargebacks
+  update status. No card or buyer payment details are stored.
+- Until `GUMROAD_SELLER_ID` is set, the webhook returns 503 and no checkout
+  links are shown. Do not treat a successful deployment as a successful
+  payment setup — configure and test with a real Gumroad product first.

@@ -5,6 +5,7 @@
 
 import crypto from 'node:crypto'
 import express from 'express'
+import { buildCheckoutUrl, configuredProducts } from './gumroad.js'
 
 const SESSION_COOKIE = 'shophippy_admin_session'
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000
@@ -273,7 +274,7 @@ export function createAdminRouter({ pool, workflow }) {
         return
       }
 
-      const [artifacts, runs, audit] = await Promise.all([
+      const [artifacts, runs, audit, payments] = await Promise.all([
         pool.query(
           `SELECT id, artifact_type, title, content, format, version, generated_by,
                   created_at, approval_status, approved_by, approved_at
@@ -297,6 +298,13 @@ export function createAdminRouter({ pool, workflow }) {
            LIMIT 200`,
           [request.params.id],
         ),
+        pool.query(
+          `SELECT id, sale_id, product_id, permalink, buyer_email, price_cents,
+                  currency, status, url_params, created_at, updated_at
+           FROM public.gumroad_payments
+           WHERE quote_request_id = $1 ORDER BY created_at DESC`,
+          [request.params.id],
+        ),
       ])
 
       response.json({
@@ -304,6 +312,7 @@ export function createAdminRouter({ pool, workflow }) {
         artifacts: artifacts.rows,
         agentRuns: runs.rows,
         auditEvents: audit.rows,
+        payments: payments.rows,
       })
     } catch (error) {
       next(error)
@@ -526,6 +535,49 @@ export function createAdminRouter({ pool, workflow }) {
       response.setHeader('Content-Type', artifact.format === 'json' ? 'application/json; charset=utf-8' : 'text/markdown; charset=utf-8')
       response.setHeader('Content-Disposition', `attachment; filename="${artifactFileName(artifact)}"`)
       response.send(artifact.content)
+    } catch (error) {
+      next(error)
+    }
+  })
+
+  // ---- Gumroad payment ledger ----
+  router.get('/payments', requireAuth, requirePool, async (_request, response, next) => {
+    try {
+      const result = await pool.query(
+        `SELECT g.id, g.quote_request_id, g.sale_id, g.product_id, g.permalink, g.buyer_email,
+                g.price_cents, g.currency, g.status, g.url_params,
+                g.created_at, g.updated_at,
+                q.public_reference, q.full_name
+         FROM public.gumroad_payments g
+         LEFT JOIN public.quote_requests q ON q.id = g.quote_request_id
+         ORDER BY g.created_at DESC LIMIT 200`,
+      )
+      response.json({ payments: result.rows })
+    } catch (error) {
+      next(error)
+    }
+  })
+
+  // Attributed checkout links for one quote request (quote ref + buyer email).
+  router.get('/requests/:id/payment-links', requireAuth, async (request, response, next) => {
+    try {
+      const found = await pool.query(
+        'SELECT public_reference, email FROM public.quote_requests WHERE id = $1',
+        [request.params.id],
+      )
+      if (found.rowCount === 0) {
+        fail(response, 404, 'Request not found.')
+        return
+      }
+      const params = {
+        quote_reference: found.rows[0].public_reference,
+        email: found.rows[0].email,
+        source: 'shophippy-admin',
+      }
+      const links = configuredProducts()
+        .map((product) => ({ ...product, url: buildCheckoutUrl(product.url, params) }))
+        .filter((product) => product.url)
+      response.json({ links })
     } catch (error) {
       next(error)
     }

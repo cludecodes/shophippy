@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import './chatWidget.css'
+import './paymentWidget.css'
 import { createSaraEngine } from './chatEngine.js'
 
 const USD_TO_PKR = 276.951691
@@ -523,6 +524,55 @@ function installSiteEnhancements(frame, openChat, updateChatPlacement) {
   }
 }
 
+function GumroadPayWidget() {
+  const [products, setProducts] = useState([])
+  const [open, setOpen] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    fetch('/api/payment/products')
+      .then((response) => (response.ok ? response.json() : { products: [] }))
+      .then((data) => { if (active) setProducts(data.products || []) })
+      .catch(() => {})
+    return () => { active = false }
+  }, [])
+
+  if (products.length === 0) return null
+
+  return (
+    <div className="shophippy-pay">
+      {open && (
+        <div className="shophippy-pay-panel">
+          <h4>Pay with Gumroad</h4>
+          <p>Secure checkout is handled by Gumroad. Shophippy never sees your card details.</p>
+          {products.map((product) => {
+            const separator = product.url.includes('?') ? '&' : '?'
+            return (
+              <a
+                className="shophippy-pay-link"
+                key={product.key}
+                href={`${product.url}${separator}source=shophippy-website`}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {product.label}
+              </a>
+            )
+          })}
+        </div>
+      )}
+      <button
+        className="shophippy-pay-toggle"
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((current) => !current)}
+      >
+        {open ? 'Close' : 'Pay with Gumroad'}
+      </button>
+    </div>
+  )
+}
+
 export default function App() {
   const frameRef = useRef(null)
   const cleanupRef = useRef(null)
@@ -575,6 +625,7 @@ export default function App() {
         onOpenChange={setChatOpen}
         onStartQuote={startQuote}
       />
+      <GumroadPayWidget />
     </div>
   )
 }

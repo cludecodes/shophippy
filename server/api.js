@@ -6,6 +6,11 @@ import { fileURLToPath } from 'node:url'
 import { createWorkflow } from './workflow.js'
 import { generatePack } from './packEngine.js'
 import { createAdminRouter } from './admin.js'
+import {
+  configuredProducts,
+  isAuthorizedSeller,
+  parseGumroadPing,
+} from './gumroad.js'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 dotenv.config({ path: path.join(root, '.env.local') })
@@ -154,6 +159,73 @@ export function createApiRouter() {
     } catch (error) {
       console.error('Saving quote request to Neon failed:', error.message)
       response.status(500).json({ error: 'We could not save your quote request. Please try again.' })
+    }
+  })
+
+  // Public, runtime product config: only Gumroad permalinks, no secrets.
+  router.get('/payment/products', (_request, response) => {
+    response.json({ products: configuredProducts() })
+  })
+
+  // Gumroad Ping (form-encoded). Seller id is validated before anything is
+  // written. Buyer email is never logged; only payment identifiers are stored.
+  router.post('/webhooks/gumroad', express.urlencoded({ extended: true, limit: '64kb' }), async (request, response, next) => {
+    const ping = parseGumroadPing(request.body)
+    if (!pool) {
+      response.status(503).json({ error: 'Database is not configured.' })
+      return
+    }
+    if (!process.env.GUMROAD_SELLER_ID) {
+      response.status(503).json({ error: 'Gumroad is not configured.' })
+      return
+    }
+    if (!isAuthorizedSeller(ping)) {
+      console.warn('Rejected Gumroad Ping: invalid seller id')
+      response.status(401).json({ error: 'Invalid seller.' })
+      return
+    }
+    if (!ping.saleId) {
+      response.status(400).json({ error: 'Missing sale id.' })
+      return
+    }
+
+    try {
+      let quoteId = null
+      const reference = ping.urlParams.quoteReference
+      if (reference) {
+        const found = await pool.query(
+          'SELECT id FROM public.quote_requests WHERE public_reference = $1',
+          [reference],
+        )
+        quoteId = found.rows[0]?.id || null
+      }
+      const existing = await pool.query(
+        'SELECT status FROM public.gumroad_payments WHERE sale_id = $1',
+        [ping.saleId],
+      )
+      await pool.query(
+        `INSERT INTO public.gumroad_payments
+           (quote_request_id, sale_id, subscription_id, product_id, permalink,
+            buyer_email, price_cents, currency, status, url_params, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now())
+         ON CONFLICT (sale_id) DO UPDATE SET
+           status = EXCLUDED.status,
+           quote_request_id = COALESCE(public.gumroad_payments.quote_request_id, EXCLUDED.quote_request_id),
+           updated_at = now()`,
+        [quoteId, ping.saleId, ping.subscriptionId || null, ping.productId || null,
+          ping.permalink || null, ping.email || null, ping.priceCents, ping.currency,
+          ping.status, JSON.stringify(ping.urlParams)],
+      )
+      if (quoteId && (!existing.rowCount || existing.rows[0].status !== ping.status)) {
+        await pool.query(
+          `INSERT INTO public.quote_audit_events (quote_request_id, actor, action, entity, detail)
+           VALUES ($1, 'gumroad', 'payment.reconciled', 'gumroad_payments', $2)`,
+          [quoteId, JSON.stringify({ status: ping.status, permalink: ping.permalink, priceCents: ping.priceCents })],
+        )
+      }
+      response.json({ received: true, duplicate: existing.rowCount > 0 })
+    } catch (error) {
+      next(error)
     }
   })
 

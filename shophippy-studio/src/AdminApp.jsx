@@ -18,6 +18,7 @@ const STATUS_LABELS = {
 const TAB_GROUPS = [
   { key: 'source', label: 'Original request', types: ['original-submission'] },
   { key: 'client-email', label: 'Client email', types: ['client-email-draft'] },
+  { key: 'payments', label: 'Payments', types: [] },
   { key: 'analysis', label: 'AI analysis', types: ['executive-summary', 'requirements-brief', 'requirements', 'client-questions'] },
   { key: 'solution', label: 'Scope & solution', types: ['solution-architecture', 'ux-plan', 'scope-of-work', 'deliverables'] },
   { key: 'estimate', label: 'Internal estimate', types: ['estimate-internal', 'assumptions-and-exclusions'] },
@@ -271,6 +272,116 @@ function OverviewView({ onOpenRequest }) {
   )
 }
 
+function PaymentsView({ onOpenRequest }) {
+  const [data, setData] = useState(null)
+  const [error, setError] = useState(null)
+
+  useEffect(() => {
+    fetch('/api/admin/payments')
+      .then(async (response) => {
+        if (!response.ok) throw new Error((await response.json()).error || 'Failed to load')
+        return response.json()
+      })
+      .then(setData)
+      .catch((loadError) => setError(loadError.message))
+  }, [])
+
+  if (error) return <div className="admin-error admin-pad">{error}</div>
+  if (!data) return <div className="admin-pad admin-muted">Loading…</div>
+
+  return (
+    <div className="admin-pad">
+      <h2>Gumroad payments</h2>
+      <p className="admin-muted">
+        Payments are recorded from verified Gumroad Ping events. Shophippy never collects card or buyer payment details.
+      </p>
+      {data.payments.length === 0 ? (
+        <p className="admin-muted">No payments recorded yet.</p>
+      ) : (
+        <table className="admin-table">
+          <thead>
+            <tr>
+              <th>Date</th><th>Reference</th><th>Product</th><th>Amount</th><th>Status</th><th>Sale ID</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.payments.map((payment) => (
+              <tr key={payment.id}>
+                <td>{new Date(payment.created_at).toLocaleString()}</td>
+                <td>
+                  {payment.public_reference ? (
+                    <button className="admin-link" type="button" onClick={() => onOpenRequest(payment.quote_request_id || payment.public_reference)}>
+                      {payment.public_reference}
+                    </button>
+                  ) : <span className="admin-muted">Not linked</span>}
+                </td>
+                <td>{payment.permalink || payment.product_id || '—'}</td>
+                <td>{payment.price_cents != null
+                  ? `${payment.currency || ''} ${(payment.price_cents / 100).toFixed(2)}`
+                  : '—'}</td>
+                <td>{payment.status}</td>
+                <td><code>{payment.sale_id}</code></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  )
+}
+
+function PaymentsPanel({ request, payments }) {
+  const [links, setLinks] = useState([])
+  const [error, setError] = useState(null)
+
+  useEffect(() => {
+    fetch(`/api/admin/requests/${request.id}/payment-links`)
+      .then(async (response) => {
+        if (!response.ok) throw new Error((await response.json()).error || 'Failed to load')
+        return response.json()
+      })
+      .then((result) => setLinks(result.links || []))
+      .catch((loadError) => setError(loadError.message))
+  }, [request.id])
+
+  return (
+    <div>
+      <h3>Checkout links</h3>
+      {error && <p className="admin-error">{error}</p>}
+      {links.length === 0 ? (
+        <p className="admin-muted">
+          No Gumroad products configured. Add GUMROAD_PRODUCT_&lt;KEY&gt;_URL to the environment to enable checkout links.
+        </p>
+      ) : (
+        <div className="admin-prompts-toolbar">
+          {links.map((link) => (
+            <a className="admin-btn" key={link.key} href={link.url} target="_blank" rel="noopener noreferrer">
+              Pay with Gumroad — {link.label}
+            </a>
+          ))}
+        </div>
+      )}
+      <h3>Recorded payments</h3>
+      {payments.length === 0 ? (
+        <p className="admin-muted">No payments recorded for this request.</p>
+      ) : (
+        <ul className="admin-activity">
+          {payments.map((payment) => (
+            <li key={payment.id}>
+              <strong>{payment.status}</strong> — {payment.permalink || payment.sale_id}
+              <div className="admin-muted">
+                {new Date(payment.created_at).toLocaleString()}
+                {payment.price_cents != null ? ` · ${payment.currency || ''} ${(payment.price_cents / 100).toFixed(2)}` : ''}
+                {' · '}<code>{payment.sale_id}</code>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 function RequestsView({ onOpen }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
@@ -444,6 +555,7 @@ function RequestWorkspace({ requestId, onBack }) {
   // The client email tab is a core action, so keep it visible even when a
   // request predates the draft artifact or its draft is missing.
   const availableTabs = TAB_GROUPS.filter((group) => group.key === 'client-email'
+    || group.key === 'payments'
     || group.types.some((type) => latestByType[type]))
   const tabs = [...availableTabs.map((group) => ({ key: group.key, label: group.label })), { key: 'activity', label: 'Activity' }]
 
@@ -588,6 +700,9 @@ function RequestWorkspace({ requestId, onBack }) {
       ) : (
         (() => {
           const group = TAB_GROUPS.find((item) => item.key === tab)
+          if (tab === 'payments') {
+            return <PaymentsPanel request={request} payments={data.payments || []} />
+          }
           if (tab === 'prompts') {
             const prompts = PROMPT_TYPES.map((type) => latestByType[type]).filter(Boolean)
             return (
@@ -683,6 +798,13 @@ export default function AdminApp() {
           >
             Quote requests
           </button>
+          <button
+            className={`admin-nav-btn${view.page === 'payments' ? ' admin-nav-active' : ''}`}
+            type="button"
+            onClick={() => setView({ page: 'payments', requestId: null })}
+          >
+            Payments
+          </button>
         </nav>
         <button className="admin-btn admin-btn-small" type="button" onClick={logout}>Sign out</button>
       </header>
@@ -695,6 +817,8 @@ export default function AdminApp() {
           />
         ) : view.page === 'requests' ? (
           <RequestsView onOpen={(requestId) => setView({ page: 'requests', requestId })} />
+        ) : view.page === 'payments' ? (
+          <PaymentsView onOpenRequest={(requestId) => setView({ page: 'requests', requestId })} />
         ) : (
           <OverviewView onOpenRequest={(requestId) => setView({ page: 'requests', requestId })} />
         )}
